@@ -1,0 +1,79 @@
+name: Ragnarok Vahalla Notebook (c2slte)
+
+on:
+  workflow_dispatch:
+    inputs:
+      susfs_ref:
+        description: 'susfs4ksu tag or branch (e.g. v1.5.12, kernel-4.19)'
+        required: false
+        default: 'v1.5.12'
+      model:
+        description: 'device model code'
+        required: false
+        default: 'c2slte'
+  push:
+    branches: [ ragnarok-valhalla-notebook ]
+    paths:
+      - 'ragnarok/**'
+      - 'arch/arm64/configs/**'
+      - '.github/workflows/ragnarok-c2slte.yml'
+
+concurrency:
+  group: ragnarok-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ github.event.inputs.model || 'c2slte' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout kernel + submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential bc bison flex libssl-dev libelf-dev \
+            libarchive-tools ccache zip unzip curl cpio
+
+      - name: Integrate Ragnarok patches + SUSFS + KernelSU-Next
+        run: |
+          chmod +x ragnarok/setup.sh ragnarok/gen_susfs_config.py
+          SUSFS_REF="${{ github.event.inputs.susfs_ref || 'v1.5.12' }}" \
+            ./ragnarok/setup.sh
+
+      - name: Show SUSFS config that will be built
+        run: |
+          echo "--- ksu.config ---"
+          cat arch/arm64/configs/ksu.config
+          echo "--- GPU DVFS table ---"
+          grep -A12 'gpu_dvfs_table = ' arch/arm64/boot/dts/exynos/exynos9830-mali.dtsi | head -20
+
+      - name: Build kernel
+        run: |
+          chmod +x build.sh
+          ./build.sh -m "${{ github.event.inputs.model || 'c2slte' }}" -k y
+
+      - name: Collect artifacts
+        id: collect
+        run: |
+          MODEL="${{ github.event.inputs.model || 'c2slte' }}"
+          mkdir -p dist
+          find build/out/"$MODEL" -maxdepth 1 -type f \( -name '*.zip' -o -name '*.img' \) \
+            -exec cp -v {} dist/ \;
+          ls -lh dist
+          echo "files<<EOF" >> "$GITHUB_ENV"
+          ls dist >> "$GITHUB_ENV"
+          echo "EOF" >> "$GITHUB_ENV"
+
+      - name: Upload flashable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: RagnarokVahalla-Notebook-${{ github.event.inputs.model || 'c2slte' }}
+          path: dist/*
+          if-no-files-found: error
