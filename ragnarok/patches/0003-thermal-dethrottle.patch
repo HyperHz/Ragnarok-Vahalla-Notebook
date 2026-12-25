@@ -16,9 +16,9 @@
  	}
  
  	data->tzd = thermal_zone_of_sensor_register(&pdev->dev, 0, data,
--						      data->hotplug_enable ?
--						      &exynos_hotplug_sensor_ops :
-+						      /* Ragnarok: de-throttle - never hotplug cores over temp */
- 						      &exynos_sensor_ops);
+-						    data->hotplug_enable ?
+-						    &exynos_hotplug_sensor_ops :
++						    /* Ragnarok: de-throttle - never hotplug cores over temp */
+ 						    &exynos_sensor_ops);
  	if (IS_ERR(data->tzd)) {
  		ret = PTR_ERR(data->tzd);
