@@ -1,0 +1,24 @@
+--- a/drivers/thermal/cpu_cooling.c	2026-12-25 19:05:02.806390917 +0000
++++ b/drivers/thermal/cpu_cooling.c	2026-12-25 19:05:02.828390901 +0000
+@@ -503,6 +503,9 @@
+ 	struct cpufreq_cooling_device *cpufreq_cdev = cdev->devdata;
+ 	unsigned int clip_freq;
+ 
++	/* Ragnarok: de-throttle - thermal must never clamp CPU frequency */
++	state = 0;
++
+ 	/* Request state should be less than max_level */
+ 	if (WARN_ON(state > cpufreq_cdev->max_level))
+ 		return -EINVAL;
+--- a/drivers/thermal/samsung/exynos_tmu_v2.c	2026-12-25 19:05:02.807390916 +0000
++++ b/drivers/thermal/samsung/exynos_tmu_v2.c	2026-12-25 19:05:02.828390901 +0000
+@@ -1006,8 +1006,7 @@
+ 	}
+ 
+ 	data->tzd = thermal_zone_of_sensor_register(&pdev->dev, 0, data,
+-						      data->hotplug_enable ?
+-						      &exynos_hotplug_sensor_ops :
++						      /* Ragnarok: de-throttle - never hotplug cores over temp */
+ 						      &exynos_sensor_ops);
+ 	if (IS_ERR(data->tzd)) {
+ 		ret = PTR_ERR(data->tzd);
