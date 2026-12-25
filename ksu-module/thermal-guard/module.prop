@@ -1,6 +1,0 @@
-id=ragnarok_thermal_guard
-name=Ragnarok Vahalla Thermal Guard
-version=1.0
-versionCode=1
-author=HyperHz
-description=Reboots the phone when any thermal zone exceeds the configured threshold. Companion module for the Ragnarok Vahalla Notebook kernel, whose GPU TMU throttling is disabled by default.
