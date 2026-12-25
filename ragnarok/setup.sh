@@ -4,13 +4,17 @@
 # Target: CyberInfintyKernel (Exynos 990 / 4.19) -> Galaxy Note20 Ultra 4G (c2slte)
 #
 # What it does:
-#   1. applies the GPU OC / kernel-name patches
+#   1. applies the SUSFS compat / GPU OC / kernel-name patches
 #   2. pulls susfs4ksu and integrates the kernel-side SUSFS patch
-#   3. wires SUSFS into the KernelSU-Next tree
-#   4. regenerates the SUSFS fragment of arch/arm64/configs/ksu.config
+#   3. wires SUSFS into the KernelSU-Next tree (the upstream glue patch is
+#      written for the original KernelSU, so repair_susfs_ksu_next.py
+#      re-applies the hunks it leaves rejected on our pinned 'throne' era
+#      KernelSU-Next submodule)
+#   4. links KernelSU-Next into the kernel build as drivers/kernelsu
+#   5. regenerates the SUSFS fragment of arch/arm64/configs/ksu.config
 #
 # Usage:
-#   ./ragnarok/setup.sh                 # default susfs ref: v1.5.12
+#   ./ragnarok/setup.sh                 # default susfs ref: tested pin
 #   SUSFS_REF=kernel-4.19 ./ragnarok/setup.sh
 #   SKIP_PATCHES=1 ./ragnarok/setup.sh  # only redo the SUSFS wiring
 #
@@ -19,7 +23,7 @@ set -euo pipefail
 KERNEL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUNDLE_DIR="$KERNEL_ROOT/ragnarok"
 PATCH_DIR="$BUNDLE_DIR/patches"
-SUSFS_REF="${SUSFS_REF:-v1.5.12}"
+SUSFS_REF="${SUSFS_REF:-001e69919c6271f690fd00b17e4c721c9e599152}"
 SUSFS_FALLBACK_REF="kernel-4.19"
 SUSFS_URLS=(
   "https://gitlab.com/simonpunk/susfs4ksu.git"
@@ -29,6 +33,28 @@ SUSFS_URLS=(
 
 log() { printf '\n\033[1;36m[ragnarok]\033[0m %s\n' "$*"; }
 die() { printf '\n\033[1;31m[ragnarok] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+
+show_rejects() {
+  local rej
+  while IFS= read -r rej; do
+    log "rejected hunk: $rej"
+    sed -n '1,60p' "$rej"
+  done < <(find "$KERNEL_ROOT" -name '*.rej' -not -path '*/.ragnarok_susfs/*' 2>/dev/null)
+  return 0
+}
+
+# git clone --branch only understands branches and tags, so fall back to an
+# init+fetch to support pinning SUSFS_REF to a raw commit SHA.
+clone_susfs() { # <url> <ref> <dest>
+  rm -rf "$3"
+  if git clone --depth=1 --branch "$2" "$1" "$3" 2>/dev/null; then
+    return 0
+  fi
+  git init -q "$3" 2>/dev/null || return 1
+  git -C "$3" remote add origin "$1" || return 1
+  git -C "$3" fetch -q --depth=1 origin "$2" || return 1
+  git -C "$3" checkout -q FETCH_HEAD
+}
 
 cd "$KERNEL_ROOT"
 
@@ -45,7 +71,13 @@ if [ ! -f "KernelSU-Next/kernel/Kconfig" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 1. kernel patches (GPU OC + name)
+# 1. kernel patches (SUSFS compat + GPU OC + name + thermal de-throttle)
+#    0000-susfs-4.19-namespace-compat.patch restores the blank line the
+#    upstream susfs 4.19 patch expects where Samsung put <linux/fslog.h>
+#    (a middle-of-context mismatch that --fuzz can never bridge).
+#    0003-thermal-dethrottle.patch stops the thermal framework from
+#    clamping CPU frequency or hotplugging cores (thermal-guard KSU module
+#    is the safety net).
 # ---------------------------------------------------------------------------
 if [ "${SKIP_PATCHES:-0}" != "1" ]; then
   log "applying ragnarok patches"
@@ -73,7 +105,7 @@ log "cloning susfs4ksu (preferred ref: $SUSFS_REF, fallback: $SUSFS_FALLBACK_REF
 cloned=0
 for url in "${SUSFS_URLS[@]}"; do
   for ref in "$SUSFS_REF" "$SUSFS_FALLBACK_REF"; do
-    if git clone --depth=1 --branch "$ref" "$url" "$SUSFS_TMP" 2>/dev/null; then
+    if clone_susfs "$url" "$ref" "$SUSFS_TMP"; then
       log "  using $url @ $ref"
       cloned=1
       break 2
@@ -91,16 +123,43 @@ mkdir -p "$KERNEL_ROOT/include/linux"
 cp -v "$SUSFS_TMP/kernel_patches/include/linux/"* "$KERNEL_ROOT/include/linux/"
 
 log "applying 50_add_susfs_in_kernel-4.19.patch"
-patch -p1 --fuzz=3 -N < "$SUSFS_TMP/kernel_patches/50_add_susfs_in_kernel-4.19.patch" \
-  || die "the 4.19 SUSFS patch did not apply - resolve the rejects and re-run"
-
-log "applying 10_enable_susfs_for_ksu.patch into KernelSU-Next"
-( cd "$KERNEL_ROOT/KernelSU-Next" && \
-  patch -p1 --fuzz=3 -N < "$SUSFS_TMP/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ) \
-  || die "the KernelSU-Next SUSFS glue patch did not apply"
+if ! patch -p1 --fuzz=3 -N < "$SUSFS_TMP/kernel_patches/50_add_susfs_in_kernel-4.19.patch"; then
+  show_rejects
+  die "the 4.19 SUSFS patch did not apply - resolve the rejects and re-run"
+fi
 
 # ---------------------------------------------------------------------------
-# 4. regenerate the SUSFS fragment of ksu.config
+# 4. wire SUSFS into KernelSU-Next
+#    The upstream 10_enable_susfs_for_ksu.patch targets the original
+#    KernelSU; on the KernelSU-Next commit pinned in this repo it leaves 5
+#    rejected hunks (kernel/Makefile, apk_sign.c, core_hook.c, rules.c),
+#    which repair_susfs_ksu_next.py re-applies with KernelSU-Next context.
+# ---------------------------------------------------------------------------
+log "applying 10_enable_susfs_for_ksu.patch into KernelSU-Next"
+if ! ( cd "$KERNEL_ROOT/KernelSU-Next" && \
+       patch -p1 --fuzz=3 -N < "$SUSFS_TMP/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ); then
+  log "  upstream patch left rejects; repairing them for this KernelSU-Next tree"
+  python3 "$BUNDLE_DIR/repair_susfs_ksu_next.py" "$KERNEL_ROOT/KernelSU-Next" \
+    || { show_rejects; die "the KernelSU-Next SUSFS glue patch did not apply"; }
+  find "$KERNEL_ROOT/KernelSU-Next" -name '*.rej' -delete
+  find "$KERNEL_ROOT/KernelSU-Next" -name '*.orig' -delete
+fi
+
+# ---------------------------------------------------------------------------
+# 5. link KernelSU-Next into the kernel build
+#    drivers/Makefile (obj-$(CONFIG_KSU) += kernelsu/) and drivers/Kconfig
+#    (source "drivers/kernelsu/Kconfig") are already prepared in this tree;
+#    only the kernelsu directory itself was missing.
+# ---------------------------------------------------------------------------
+log "linking KernelSU-Next into the build as drivers/kernelsu"
+ln -sfn ../KernelSU-Next/kernel "$KERNEL_ROOT/drivers/kernelsu"
+grep -q 'obj-$(CONFIG_KSU) += kernelsu/' "$KERNEL_ROOT/drivers/Makefile" \
+  || die "drivers/Makefile lost its CONFIG_KSU entry"
+grep -q 'drivers/kernelsu/Kconfig' "$KERNEL_ROOT/drivers/Kconfig" \
+  || die "drivers/Kconfig lost its kernelsu source entry"
+
+# ---------------------------------------------------------------------------
+# 6. regenerate the SUSFS fragment of ksu.config
 # ---------------------------------------------------------------------------
 log "regenerating SUSFS options in arch/arm64/configs/ksu.config"
 python3 "$BUNDLE_DIR/gen_susfs_config.py" \
@@ -108,7 +167,7 @@ python3 "$BUNDLE_DIR/gen_susfs_config.py" \
   --fragment "$KERNEL_ROOT/arch/arm64/configs/ksu.config"
 
 # ---------------------------------------------------------------------------
-# 5. cleanup + report
+# 7. cleanup + report
 # ---------------------------------------------------------------------------
 rm -rf "$SUSFS_TMP"
 
