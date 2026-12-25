@@ -1,0 +1,20 @@
+From: Ragnarok Vahalla Notebook <ragnarok@localhost>
+Subject: [PATCH 2/3] exynos9830_defconfig: rename kernel to RagnarokVahalla-Notebook
+
+uname -r becomes 4.19.x-RagnarokVahalla-Notebook. build.sh derives the
+flashable zip name from CONFIG_LOCALVERSION, so the artifact is named
+RagnarokVahalla-Notebook_c2slte_...zip as well.
+
+Signed-off-by: Ragnarok Vahalla Notebook <ragnarok@localhost>
+---
+--- a/arch/arm64/configs/exynos9830_defconfig
++++ b/arch/arm64/configs/exynos9830_defconfig
+@@ -22,7 +22,7 @@
+ #
+ CONFIG_INIT_ENV_ARG_LIMIT=32
+ # CONFIG_COMPILE_TEST is not set
+-CONFIG_LOCALVERSION="-RAGNARØK_Valhalla-V1"
++CONFIG_LOCALVERSION="-RagnarokVahalla-Notebook"
+ # CONFIG_LOCALVERSION_AUTO is not set
+ CONFIG_BUILD_SALT=""
+ CONFIG_HAVE_KERNEL_GZIP=y
