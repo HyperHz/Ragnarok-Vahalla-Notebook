@@ -4,15 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       susfs_ref:
-        description: 'susfs4ksu tag or branch (e.g. v1.5.12, kernel-4.19)'
+        description: 'susfs4ksu tag, branch or commit sha (default: tested pin)'
         required: false
-        default: 'v1.5.12'
+        default: '001e69919c6271f690fd00b17e4c721c9e599152'
       model:
         description: 'device model code'
         required: false
         default: 'c2slte'
   push:
-    branches: [ ragnarok-valhalla-notebook ]
+    branches: [ RAGNARØK_EOL ]
     paths:
       - 'ragnarok/**'
       - 'arch/arm64/configs/**'
@@ -44,7 +44,7 @@ jobs:
       - name: Integrate Ragnarok patches + SUSFS + KernelSU-Next
         run: |
           chmod +x ragnarok/setup.sh ragnarok/gen_susfs_config.py
-          SUSFS_REF="${{ github.event.inputs.susfs_ref || 'v1.5.12' }}" \
+          SUSFS_REF="${{ github.event.inputs.susfs_ref || '001e69919c6271f690fd00b17e4c721c9e599152' }}" \
             ./ragnarok/setup.sh
 
       - name: Show SUSFS config that will be built
@@ -66,6 +66,11 @@ jobs:
           mkdir -p dist
           find build/out/"$MODEL" -maxdepth 1 -type f \( -name '*.zip' -o -name '*.img' \) \
             -exec cp -v {} dist/ \;
+          # Package the thermal-guard KSU module (safety net for the de-throttled kernel)
+          if [ -d ragnarok/ksu-module/thermal-guard ]; then
+            ( cd ragnarok/ksu-module/thermal-guard \
+              && zip -r -qq "$GITHUB_WORKSPACE/dist/RagnarokVahalla-ThermalGuard.zip" . )
+          fi
           ls -lh dist
           echo "files<<EOF" >> "$GITHUB_ENV"
           ls dist >> "$GITHUB_ENV"
