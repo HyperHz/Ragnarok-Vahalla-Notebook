@@ -1,0 +1,8 @@
+--- a/drivers/gpu/arm/bv_r38p1/backend/gpu/Kbuild
++++ b/drivers/gpu/arm/bv_r38p1/backend/gpu/Kbuild
+@@ -29,4 +29,5 @@
+     backend/gpu/mali_kbase_pm_ca.o \
+     backend/gpu/mali_kbase_pm_always_on.o \
++    backend/gpu/mali_kbase_pm_coarse_demand.o \
+     backend/gpu/mali_kbase_pm_policy.o \
+     backend/gpu/mali_kbase_time.o \

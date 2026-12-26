@@ -72,12 +72,17 @@ fi
 
 # ---------------------------------------------------------------------------
 # 1. kernel patches (SUSFS compat + GPU OC + name + thermal de-throttle)
-#    0000-susfs-4.19-namespace-compat.patch restores the blank line the
-#    upstream susfs 4.19 patch expects where Samsung put <linux/fslog.h>
-#    (a middle-of-context mismatch that --fuzz can never bridge).
+#    0000-susfs-4.19-namespace-compat.patch moves Samsung's <linux/fslog.h>
+#    include out of the way of the upstream susfs 4.19 hunk #1 (it expects a
+#    blank line there -- a middle-of-context mismatch that --fuzz can never
+#    bridge) while keeping fslog.h available: the base kernel needs its
+#    ST_LOG() macro in fs/namespace.c.
 #    0003-thermal-dethrottle.patch stops the thermal framework from
 #    clamping CPU frequency or hotplugging cores (thermal-guard KSU module
 #    is the safety net).
+#    0004-mali-bv-r38p1-pm-coarse-demand.patch re-adds the coarse-demand
+#    GPU power policy object that the bv_r38p1 Kbuild trim dropped while
+#    mali_kbase_pm_policy.c still references it (vmlinux link failure).
 # ---------------------------------------------------------------------------
 if [ "${SKIP_PATCHES:-0}" != "1" ]; then
   log "applying ragnarok patches"
@@ -144,6 +149,24 @@ if ! ( cd "$KERNEL_ROOT/KernelSU-Next" && \
   find "$KERNEL_ROOT/KernelSU-Next" -name '*.rej' -delete
   find "$KERNEL_ROOT/KernelSU-Next" -name '*.orig' -delete
 fi
+
+# ---------------------------------------------------------------------------
+# 4.5 unconditional post-glue fixups for the pinned KernelSU-Next tree
+#     - the glue patch adds a non-static ksu_access_ok() next to the
+#       'static inline' copy this pin still ships -> clang fails with
+#       "static declaration of 'ksu_access_ok' follows non-static
+#       declaration" (drivers/kernelsu/kernel_compat.c)
+#     - this pin compiles selinux/*.o straight from kernel/Makefile, so
+#       the KSU_COMPAT_HAS_CURRENT_SID auto-detection that lives in
+#       kernel/selinux/Makefile never runs -> selinux.c redefines the
+#       current_sid() that the kernel's own objsec.h already provides
+# ---------------------------------------------------------------------------
+log "applying post-glue fixups to KernelSU-Next"
+python3 "$BUNDLE_DIR/dedupe_ksu_access_ok.py" \
+  "$KERNEL_ROOT/KernelSU-Next/kernel/kernel_compat.c" \
+  || die "could not dedupe ksu_access_ok in KernelSU-Next"
+python3 "$BUNDLE_DIR/fix_selinux_compat_flags.py" "$KERNEL_ROOT/KernelSU-Next" \
+  || die "could not set up the KSU_COMPAT flags in KernelSU-Next"
 
 # ---------------------------------------------------------------------------
 # 5. link KernelSU-Next into the kernel build
